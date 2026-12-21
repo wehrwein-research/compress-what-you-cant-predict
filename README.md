@@ -6,7 +6,8 @@ Finn Eitreim<sup>1*</sup>, [Konnor Kooi](https://konnorkooi.com/)<sup>2</sup>, S
 <sup>1</sup>Eagle AI · <sup>2</sup>Western Washington University · <sup>3</sup>Boston University<br>
 <sub>* Work done while at Western Washington University.</sub>
 
-[Project page](https://claude.ai/artifact/RNva36HTGuCxEXnJ1KBrTA) · [Paper (arXiv)](https://arxiv.org/abs/2612.27955)
+[Paper (arXiv)](https://arxiv.org/abs/2612.27955)
+<!-- TODO: add the project page link once it is up on the lab website. -->
 
 Long fixed-camera streams (webcams, security cameras) repeat the same scene for months or years.
 We train a generative **scene prior**, shared by the encoder and decoder, that predicts what the
