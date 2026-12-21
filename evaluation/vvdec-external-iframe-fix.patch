@@ -1,0 +1,115 @@
+diff -ru vvdec/source/Lib/CommonLib/Slice.h vvdec_reffix/source/Lib/CommonLib/Slice.h
+--- vvdec/source/Lib/CommonLib/Slice.h	2026-05-03 11:18:14.211981169 -0700
++++ vvdec_reffix/source/Lib/CommonLib/Slice.h	2026-10-09 15:22:18.802908637 -0700
+@@ -2662,7 +2662,7 @@
+   bool                        getIdrPicFlag() const                                  { return getNalUnitType() == NAL_UNIT_CODED_SLICE_IDR_W_RADL || getNalUnitType() == NAL_UNIT_CODED_SLICE_IDR_N_LP; }
+   bool                        isIRAP() const                                         { return getNalUnitType() >= NAL_UNIT_CODED_SLICE_IDR_W_RADL && getNalUnitType() <= NAL_UNIT_CODED_SLICE_CRA;      }
+ #if GDR_ADJ
+-  bool                        isClvssPu() const                                      { return m_eNalUnitType >= NAL_UNIT_CODED_SLICE_IDR_W_RADL && m_eNalUnitType <= NAL_UNIT_CODED_SLICE_GDR && !m_pcPPS->getMixedNaluTypesInPicFlag() && m_pcPicHeader->getNoOutputBeforeRecoveryFlag(); }
++  bool                        isClvssPu() const                                      { return m_eNalUnitType >= NAL_UNIT_CODED_SLICE_IDR_W_RADL && m_eNalUnitType <= NAL_UNIT_CODED_SLICE_GDR && !m_pcPPS->getMixedNaluTypesInPicFlag() && m_pcPicHeader && m_pcPicHeader->getNoOutputBeforeRecoveryFlag(); } // no picture header on a picture filled in for a missing reference
+ #else
+   bool                        isClvssPu() const                                      { return m_eNalUnitType >= NAL_UNIT_CODED_SLICE_IDR_W_RADL && m_eNalUnitType <= NAL_UNIT_CODED_SLICE_GDR && !m_pcPPS->getMixedNaluTypesInPicFlag(); }
+ #endif
+diff -ru vvdec/source/Lib/DecoderLib/DecLibParser.cpp vvdec_reffix/source/Lib/DecoderLib/DecLibParser.cpp
+--- vvdec/source/Lib/DecoderLib/DecLibParser.cpp	2026-07-19 11:35:30.077174587 -0700
++++ vvdec_reffix/source/Lib/DecoderLib/DecLibParser.cpp	2026-10-11 08:28:54.527947856 -0700
+@@ -1311,7 +1311,7 @@
+   {
+     CHECK( !( m_errHandlingFlags & ERR_HANDLING_TRY_CONTINUE ), "missing reference picture poc: " << iUnavailablePoc );
+ 
+-    if( !m_picListManager.getBackPic() )
++    if( !m_picListManager.getBackPic() && findExternalFrame( iUnavailablePoc ) == m_externalFrames.end() )
+     {
+       THROW_RECOVERABLE( "no pictures yet." );
+       return;
+@@ -1377,11 +1377,19 @@
+     return;
+   }
+ #endif
+-  if ( m_externalFrame ) {
+-    cFillPic->fillFromExternalFrame( m_parameterSetManager.getFirstSPS(), m_externalFrame );
++  auto ext = findExternalFrame( iUnavailablePoc );
++  if ( ext != m_externalFrames.end() ) {
++    // An injected frame stands in for a coded I-frame: TId 0, and the POC anchor
++    // later slice headers derive their POC MSB from. Without this, when every
++    // I-frame is injected the anchor never moves and POCs wrap once the stream
++    // passes MaxPicOrderCntLsb / 2 frames.
++    cFillPic->tempLayer = 0;
++    cFillPic->slices[0]->setTLayer( 0 );
++    m_prevTid0POC = iUnavailablePoc;
++    cFillPic->fillFromExternalFrame( m_parameterSetManager.getFirstSPS(), ext->second );
+     cFillPic->neededForOutput = true;
+     cFillPic->progress = Picture::finished;
+-    m_externalFrame = nullptr;
++    m_externalFrames.erase( ext );
+   } else {
+     cFillPic->fillGrey( m_parameterSetManager.getFirstSPS() );
+   }
+@@ -1661,6 +1669,10 @@
+   {
+     m_pocRandomAccess = -MAX_INT;   // no need to skip the reordered pictures in IDR, they are decodable.
+   }
++  else if( m_pocRandomAccess == MAX_INT && !m_externalFrames.empty() )   // stream starts from injected frames
++  {
++    m_pocRandomAccess = -MAX_INT;
++  }
+   else if( m_pocRandomAccess == MAX_INT )   // start of random access point, m_pocRandomAccess has not been set yet.
+   {
+ #if GDR_ADJ
+@@ -1837,7 +1849,7 @@
+ }
+ 
+ void DecLibParser::injectExternalFrame( vvdecFrame* externalFrame) {
+-  m_externalFrame = externalFrame;
++  m_externalFrames[(int)externalFrame->sequenceNumber] = externalFrame;
+ }
+ 
+ }   // namespace vvdec
+diff -ru vvdec/source/Lib/DecoderLib/DecLibParser.h vvdec_reffix/source/Lib/DecoderLib/DecLibParser.h
+--- vvdec/source/Lib/DecoderLib/DecLibParser.h	2026-07-19 11:35:30.173174133 -0700
++++ vvdec_reffix/source/Lib/DecoderLib/DecLibParser.h	2026-10-10 12:33:48.590912829 -0700
+@@ -55,6 +55,7 @@
+ #include "CommonLib/ParameterSetManager.h"
+ 
+ #include <unordered_set>
++#include <map>
+ 
+ namespace vvdec
+ {
+@@ -93,7 +94,15 @@
+ 
+   int m_nonVCLbits                = 0;
+ 
+-  vvdecFrame* m_externalFrame            = nullptr;
++  // Injected frames keyed by POC (vvdecFrame::sequenceNumber), each used to fill
++  // the missing reference picture with that POC. Key -1 fills whatever POC is
++  // missing next, the original single-frame behaviour.
++  std::map<int, vvdecFrame*> m_externalFrames;
++  std::map<int, vvdecFrame*>::iterator findExternalFrame( int poc )
++  {
++    auto it = m_externalFrames.find( poc );
++    return it != m_externalFrames.end() ? it : m_externalFrames.find( -1 );
++  }
+ 
+   Picture* m_pcParsePic           = nullptr;
+   Slice*   m_apcSlicePilot        = nullptr;
+diff -ru vvdec/source/Lib/vvdec/vvdecimpl.cpp vvdec_reffix/source/Lib/vvdec/vvdecimpl.cpp
+--- vvdec/source/Lib/vvdec/vvdecimpl.cpp	2026-07-19 11:35:30.351173292 -0700
++++ vvdec_reffix/source/Lib/vvdec/vvdecimpl.cpp	2026-10-09 15:17:47.388061872 -0700
+@@ -1072,9 +1072,13 @@
+   cFrame.picAttributes->seqInfo->maxHeight = pcPic->cs->sps->getMaxPicHeightInLumaSamples();
+   int32_t maxReorderPics = 0;
+   uint32_t maxLatencyIncreasePlus1 = 0;
+-  for(uint32_t i = 0; i < sps->getMaxTLayers(); i++) {
+-    maxReorderPics = std::max(maxReorderPics, sps->getNumReorderPics(i));
+-    maxLatencyIncreasePlus1 = std::max(maxLatencyIncreasePlus1, sps->getMaxLatencyIncreasePlus1(i));
++  // sps above comes from the first slice and is null for a picture filled in for a
++  // missing reference (e.g. an injected external frame), so read the sequence
++  // limits from the picture's own SPS, which is always set.
++  const SPS* seqSps = pcPic->cs->sps.get();
++  for(uint32_t i = 0; i < seqSps->getMaxTLayers(); i++) {
++    maxReorderPics = std::max(maxReorderPics, seqSps->getNumReorderPics(i));
++    maxLatencyIncreasePlus1 = std::max(maxLatencyIncreasePlus1, seqSps->getMaxLatencyIncreasePlus1(i));
+   }
+ 
+   cFrame.picAttributes->seqInfo->maxNumReorderPics = maxReorderPics;

@@ -1,0 +1,90 @@
+[hp]
+logging_rate = 10
+img_logging_rate = 250
+epochs = 200
+cosine_epochs = 100
+lambda_p = 0.1
+lambda_m = 1
+drop_conditioning = 0.2
+dtype = 'fp16'
+
+[muon]
+lr= 5e-4
+weight_decay=0.01
+
+[adam]
+lr = 3e-4
+betas = [0.9, 0.99]
+weight_decay = 0.01
+
+[prior]
+embed_dim = 512
+
+[quantizer]
+num_embeds = 1024
+z_channels = 16
+beta = 0.99
+
+[vitae_tokenizer]
+img_chw = [3, 256, 256]
+patch_size = 16
+embed_dim = 512
+
+[vitae_encoder]
+num_layers = 3
+input_tokens = 256
+heads = 8
+embed_dim = 512
+query_dim = 32
+value_dim = 32
+ffn_dim = 512
+latent_dim = 16
+
+[latent_sampler]
+num_patches = 256
+prior_dim = 512
+noise_dim = 512
+latent_dim = 16
+embed_dim = 512
+heads = 8
+query_dim = 32
+value_dim = 32
+ffn_dim = 768
+num_layers = 3
+
+[vitae_decoder]
+num_layers = 4
+num_tokens = 256
+heads = 8
+embed_dim = 512
+query_dim = 32
+value_dim = 32
+ffn_dim = 768
+latent_dim = 16
+
+[diffusion_decoder]
+steps = 1000
+num_layers = 8
+heads = 8
+embed_dim = 384
+query_dim = 32
+value_dim = 32
+ffn_dim = 768
+img_chw = [3, 256, 256]
+patch_size = 16
+context_dim = 512
+flow = true
+ratio = 0.9
+
+[scheduler]
+start_factor = 1e-2
+total_iters = 1000
+
+[cosine]
+eta_min = 1e-7
+
+[compile]
+fullgraph = true
+dynamic = false
+mode= 'reduce-overhead'
+disable = false

@@ -1,0 +1,14 @@
+{
+  "method": "baseline_h264",
+  "dataset": "rane_52wks",
+  "test": "dispersed",
+  "points": [
+    {
+      "config": { "qp": 22, "intra_period": 30 },
+      "clips": {
+        "210822_080001rane": { "bpp": 0.45, "psnr": 34.2, "ssim": 0.95, "msssim": 0.97, "frames": 60000 },
+        "220414_160001rane": { "bpp": 0.43, "psnr": 33.8, "ssim": 0.94, "msssim": 0.96, "frames": 60000 }
+      }
+    }
+  ]
+}

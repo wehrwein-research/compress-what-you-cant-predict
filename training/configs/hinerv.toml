@@ -1,0 +1,52 @@
+# HiNeRV per-clip video representation.
+#
+# Like c3, this overfits a fresh model to each clip. Set [data] dir to a
+# test_within directory:
+#   data/timescale/<dataset>/test_within/
+#
+# Clip (T, H, W) are read at runtime; H/W are center-cropped to a multiple of the
+# spatial upsampling product (prod of [hinerv].scales — 32, so 256x256 clips need
+# no crop). Sweep [hinerv].channels for a rate-distortion curve; at 1000 frames of
+# 256x256, channels = 64/128/192/280 spans roughly 0.05-0.7 bpp (C3 on these
+# clips sits around 0.2-0.3 bpp).
+#
+# Grid sizing follows the official HiNeRV-S: a tiny low-channel base grid with a
+# short temporal axis (base_t) stretched to the clip by trilinear interpolation.
+
+[hp]
+logging_rate = 5
+img_logging_rate = 10
+num_clips = 50
+frames = 1000
+frame_batch = 32       # frames decoded per step; steps*frame_batch/frames = epochs
+steps = 10000          # ~320 epochs over a 1000-frame clip
+lr = 2e-3              # cosine-decayed to 0
+grad_clip = 1.0
+bits_per_param = 16    # rate proxy: param_bpp assumes this many bits/weight
+# QAT per the HiNeRV paper: Quant-Noise fine-tune (no STE) at 10% lr, then
+# entropy-code. 6 bits + QAT beat 8-bit post-hoc by ~25% rate in the paper.
+quant_bits = 6
+quant_noise = 0.9      # fraction of weights quantized in each QAT forward pass
+qat_steps = 1000       # ~30 epochs at frame_batch=32; psnr_q/bpp_q are the honest RD point
+dtype = 'check'        # auto bf16 on ampere+, fp16 on 2080ti
+
+[hinerv]
+channels = 128
+grid_channels = 2      # base grid channels (HiNeRV-S uses 2)
+enc_channels = 4       # temporal-local grid channels per level
+base_t = 150           # base grid temporal length, stretched to `frames` on decode
+base_levels = 2        # base feature grid resolutions, fused by trilinear upsampling
+enc_levels = 3         # temporal-local encoding grid levels per stage
+scales = [[4, 4], [2, 2], [2, 2], [2, 2]]   # per-stage (sh, sw) upsampling; product = 32
+depths = [3, 3, 3, 1]
+exps = [4, 4, 4, 1]
+kernels = [3, 3, 3, 3] # >1 -> ConvNeXt block, 1 -> pointwise MLP
+channels_reduce = 2.0
+channels_min = 16
+grid_init = 1e-3
+
+[data]
+batch_size = 1
+# hinerv reads this directly (ClipDataset). NOTE: --dataset does NOT work here —
+# it resolves to train_wds/, but this needs a test_within/ dir. Set it explicitly:
+dir = 'data/timescale/rane_52wks/test_within/'

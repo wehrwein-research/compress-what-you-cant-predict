@@ -1,0 +1,237 @@
+diff --git a/codec/api/wels/codec_app_def.h b/codec/api/wels/codec_app_def.h
+index 823d38d9..2b265ad0 100644
+--- a/codec/api/wels/codec_app_def.h
++++ b/codec/api/wels/codec_app_def.h
+@@ -142,7 +142,9 @@ typedef enum {
+ 
+   ENCODER_OPTION_IS_LOSSLESS_LINK,            ///< advanced algorithmetic settings
+ 
+-  ENCODER_OPTION_BITS_VARY_PERCENTAGE        ///< bit vary percentage
++  ENCODER_OPTION_BITS_VARY_PERCENTAGE,       ///< bit vary percentage
++
++  ENCODER_OPTION_EXTERNAL_IFRAME             ///< next IDR frame uses source pixels as raw reference (no encoding)
+ } ENCODER_OPTION;
+ 
+ /**
+@@ -169,6 +171,7 @@ typedef enum {
+   DECODER_OPTION_IS_REF_PIC,             ///< feedback current frame is ref pic or not
+   DECODER_OPTION_NUM_OF_FRAMES_REMAINING_IN_BUFFER,  ///< number of frames remaining in decoder buffer when pictures are required to re-ordered into display-order.
+   DECODER_OPTION_NUM_OF_THREADS,         ///< number of decoding threads. The maximum thread count is equal or less than lesser of (cpu core counts and 16).
++  DECODER_OPTION_INJECT_IFRAME,          ///< inject external I-frame as reference (void* -> SExternalIFrame*)
+ } DECODER_OPTION;
+ 
+ /**
+@@ -817,4 +820,14 @@ typedef struct TagVuiSarInfo {
+   bool bOverscanAppropriateFlag;               ///< SAR overscan flag
+ } SVuiSarInfo, *PVuiSarInfo;
+ 
++/**
++* @brief Structure for injecting an external I-frame as a reference
++*/
++typedef struct TagExternalIFrame {
++  unsigned char*  pData[3];        ///< Y, U, V plane pointers (I420)
++  int             iStride[3];      ///< stride for each plane
++  int             iWidth;          ///< picture width in luma samples
++  int             iHeight;         ///< picture height in luma samples
++} SExternalIFrame;
++
+ #endif//WELS_VIDEO_CODEC_APPLICATION_DEFINITION_H__
+diff --git a/codec/decoder/plus/src/welsDecoderExt.cpp b/codec/decoder/plus/src/welsDecoderExt.cpp
+index 08e037a3..5e383bb1 100644
+--- a/codec/decoder/plus/src/welsDecoderExt.cpp
++++ b/codec/decoder/plus/src/welsDecoderExt.cpp
+@@ -60,6 +60,7 @@ extern "C" {
+ #include "manage_dec_ref.h"
+ }
+ #include "error_code.h"
++#include "pic_queue.h"
+ #include "crt_util_safe_x.h" // Safe CRT routines like util for cross platforms
+ #include <time.h>
+ #if defined(_WIN32) /*&& defined(_DEBUG)*/
+@@ -573,6 +574,88 @@ long CWelsDecoder::SetOption (DECODER_OPTION eOptID, void* pOption) {
+       WelsLog (&m_pWelsTrace->m_sLogCtx, WELS_LOG_WARNING,
+                "CWelsDecoder::SetOption():DECODER_OPTION_GET_SAR_INFO: this option is get-only!");
+       return cmInitParaError;
++    } else if (eOptID == DECODER_OPTION_INJECT_IFRAME) {
++      SExternalIFrame* pExtFrame = (SExternalIFrame*)pOption;
++      if (pDecContext == NULL) return dsInitialOptExpected;
++      if (pDecContext->pPicBuff == NULL) {
++        // Picture buffer not yet allocated — allocate using external iframe dimensions
++        const int32_t iMbW = (pExtFrame->iWidth + 15) >> 4;
++        const int32_t iMbH = (pExtFrame->iHeight + 15) >> 4;
++        int32_t iErr = SyncPictureResolutionExt (pDecContext, iMbW, iMbH);
++        if (iErr != ERR_NONE) {
++          WelsLog (&m_pWelsTrace->m_sLogCtx, WELS_LOG_ERROR,
++                   "CWelsDecoder::SetOption():DECODER_OPTION_INJECT_IFRAME, SyncPictureResolutionExt failed %d", iErr);
++          return dsOutOfMemory;
++        }
++      }
++
++      // Allocate a picture from the buffer
++      PPicture pPic = PrefetchPic (pDecContext->pPicBuff);
++      if (pPic == NULL) {
++        WelsLog (&m_pWelsTrace->m_sLogCtx, WELS_LOG_ERROR,
++                 "CWelsDecoder::SetOption():DECODER_OPTION_INJECT_IFRAME, PrefetchPic failed");
++        return dsOutOfMemory;
++      }
++
++      // Copy YUV data
++      const int32_t iWidth = pExtFrame->iWidth;
++      const int32_t iHeight = pExtFrame->iHeight;
++      for (int32_t y = 0; y < iHeight; y++) {
++        memcpy (pPic->pData[0] + y * pPic->iLinesize[0],
++                pExtFrame->pData[0] + y * pExtFrame->iStride[0], iWidth);
++      }
++      const int32_t iHalfW = iWidth >> 1;
++      const int32_t iHalfH = iHeight >> 1;
++      for (int32_t y = 0; y < iHalfH; y++) {
++        memcpy (pPic->pData[1] + y * pPic->iLinesize[1],
++                pExtFrame->pData[1] + y * pExtFrame->iStride[1], iHalfW);
++        memcpy (pPic->pData[2] + y * pPic->iLinesize[2],
++                pExtFrame->pData[2] + y * pExtFrame->iStride[2], iHalfW);
++      }
++
++      // Set up frame metadata as IDR
++      pPic->bIdrFlag = true;
++      pPic->iFrameNum = 0;
++      pPic->iFramePoc = 0;
++      pPic->bUsedAsRef = true;
++      pPic->bIsLongRef = false;
++      pPic->bIsComplete = true;
++      pPic->eSliceType = I_SLICE;
++      pPic->iWidthInPixel = iWidth;
++      pPic->iHeightInPixel = iHeight;
++
++      // Reset reference lists and add as short-term reference
++      WelsResetRefPic (pDecContext);
++      pDecContext->sRefPic.pShortRefList[LIST_0][0] = pPic;
++      pDecContext->sRefPic.uiShortRefCount[LIST_0] = 1;
++      pDecContext->sRefPic.pRefList[LIST_0][0] = pPic;
++      pDecContext->sRefPic.uiRefCount[LIST_0] = 1;
++
++      // Expand reference picture borders for motion compensation
++      ExpandReferencingPicture (pPic->pData, pPic->iWidthInPixel, pPic->iHeightInPixel,
++                                pPic->iLinesize,
++                                pDecContext->sExpandPicFunc.pfExpandLumaPicture,
++                                pDecContext->sExpandPicFunc.pfExpandChromaPicture);
++
++      // Activate SPS/PPS from stored parameters (SPS 0, PPS 0)
++      if (pDecContext->pSps == NULL && pDecContext->sSpsPpsCtx.bSpsExistAheadFlag) {
++        pDecContext->pSps = &pDecContext->sSpsPpsCtx.sSpsBuffer[0];
++        pDecContext->sSpsPpsCtx.pActiveLayerSps[0] = pDecContext->pSps;
++      }
++      if (pDecContext->pPps == NULL && pDecContext->sSpsPpsCtx.bPpsExistAheadFlag) {
++        pDecContext->pPps = &pDecContext->sSpsPpsCtx.sPpsBuffer[0];
++      }
++
++      // Update decoder state
++      pDecContext->pLastDecPicInfo->iPrevFrameNum = 0;
++      pDecContext->pLastDecPicInfo->pPreviousDecodedPictureInDpb = pPic;
++      pDecContext->bNewSeqBegin = false;
++      pDecContext->iErrorCode = dsErrorFree;
++
++      WelsLog (&m_pWelsTrace->m_sLogCtx, WELS_LOG_INFO,
++               "CWelsDecoder::SetOption():DECODER_OPTION_INJECT_IFRAME, injected %dx%d reference",
++               iWidth, iHeight);
++      return cmResultSuccess;
+     }
+   }
+   return cmInitParaError;
+diff --git a/codec/encoder/core/inc/encoder_context.h b/codec/encoder/core/inc/encoder_context.h
+index 90a909e7..bc878ffb 100644
+--- a/codec/encoder/core/inc/encoder_context.h
++++ b/codec/encoder/core/inc/encoder_context.h
+@@ -228,6 +228,7 @@ typedef struct TagWelsEncCtx {
+ 
+   int32_t iEncoderError;
+   WELS_MUTEX mutexEncoderError;
++  bool bExternalIFramePending;       // external I-frame: copy src pixels to ref, skip encoding
+   bool bDeliveryFlag;
+   SStateCtx sWelsCabacContexts[4][WELS_QP_MAX + 1][WELS_CONTEXT_COUNT];
+ #ifdef ENABLE_FRAME_DUMP
+diff --git a/codec/encoder/core/src/encoder_ext.cpp b/codec/encoder/core/src/encoder_ext.cpp
+index 71ec0d1a..faead077 100644
+--- a/codec/encoder/core/src/encoder_ext.cpp
++++ b/codec/encoder/core/src/encoder_ext.cpp
+@@ -3653,6 +3653,46 @@ int32_t WelsEncoderEncodeExt (sWelsEncCtx* pCtx, SFrameBSInfo* pFbi, const SSour
+ 
+     //TODO Complexity Calculation here for screen content
+     iLayerSize = 0;
++
++    // External I-frame: copy source pixels directly to reconstruction buffer, skip encoding
++    if (pCtx->bExternalIFramePending && eFrameType == videoFrameTypeIDR) {
++      // Copy Y plane
++      for (int32_t iY = 0; iY < iCurHeight; iY++) {
++        memcpy (pCtx->pDecPic->pData[0] + iY * pCtx->pDecPic->iLineSize[0],
++                pEncPic->pData[0] + iY * pEncPic->iLineSize[0], iCurWidth);
++      }
++      // Copy U and V planes
++      const int32_t iHalfW = iCurWidth >> 1;
++      const int32_t iHalfH = iCurHeight >> 1;
++      for (int32_t iY = 0; iY < iHalfH; iY++) {
++        memcpy (pCtx->pDecPic->pData[1] + iY * pCtx->pDecPic->iLineSize[1],
++                pEncPic->pData[1] + iY * pEncPic->iLineSize[1], iHalfW);
++        memcpy (pCtx->pDecPic->pData[2] + iY * pCtx->pDecPic->iLineSize[2],
++                pEncPic->pData[2] + iY * pEncPic->iLineSize[2], iHalfW);
++      }
++      pCtx->bExternalIFramePending = false;
++
++      // Set layer info: no VCL NAL data emitted
++      pLayerBsInfo->uiLayerType = VIDEO_CODING_LAYER;
++      pLayerBsInfo->uiSpatialId = iCurDid;
++      pLayerBsInfo->uiTemporalId = iCurTid;
++      pLayerBsInfo->uiQualityId = 0;
++      pLayerBsInfo->iNalCount = 0;
++      pLayerBsInfo->eFrameType = eFrameType;
++      pLayerBsInfo->iSubSeqId = GetSubSequenceId (pCtx, eFrameType);
++      pCtx->pDecPic->iFrameAverageQp = 0;
++
++      // Update reference list (also calls ExpandReferencingPicture internally)
++      if (eNalRefIdc != NRI_PRI_LOWEST) {
++        if (!pCtx->pReferenceStrategy->UpdateRefList()) {
++          WelsLog (pLogCtx, WELS_LOG_WARNING, "WelsEncoderEncodeExt(), external iframe UpdateRefList failed. ForceCodingIDR!");
++          pCtx->iEncoderError = ENC_RETURN_CORRECTED;
++          break;
++        }
++      }
++      goto external_iframe_layer_done;
++    }
++
+     if (SM_SINGLE_SLICE == pParam->sSliceArgument.uiSliceMode) { // only one slice within a sQualityStat layer
+       int32_t iSliceSize   = 0;
+       int32_t iPayloadSize = 0;
+@@ -4012,6 +4052,7 @@ int32_t WelsEncoderEncodeExt (sWelsEncCtx* pCtx, SFrameBSInfo* pFbi, const SSour
+     }
+ #endif//STAT_OUTPUT
+ 
++external_iframe_layer_done:
+     iCountNal = pLayerBsInfo->iNalCount;
+     ++ iLayerNum;
+     ++ pLayerBsInfo;
+diff --git a/codec/encoder/plus/src/welsEncoderExt.cpp b/codec/encoder/plus/src/welsEncoderExt.cpp
+index 7c85f232..3c7e2f19 100644
+--- a/codec/encoder/plus/src/welsEncoderExt.cpp
++++ b/codec/encoder/plus/src/welsEncoderExt.cpp
+@@ -686,7 +686,7 @@ void CWelsH264SVCEncoder::UpdateStatistics (SFrameBSInfo* pBsInfo,
+ * InDataFormat, IDRInterval, SVC Encode Param, Frame Rate, Bitrate,..
+ ************************************************************************/
+ int CWelsH264SVCEncoder::SetOption (ENCODER_OPTION eOptionId, void* pOption) {
+-  if (NULL == pOption) {
++  if (NULL == pOption && eOptionId != ENCODER_OPTION_EXTERNAL_IFRAME) {
+     return cmInitParaError;
+   }
+ 
+@@ -1186,6 +1186,13 @@ int CWelsH264SVCEncoder::SetOption (ENCODER_OPTION eOptionId, void* pOption) {
+   }
+   break;
+ 
++  case ENCODER_OPTION_EXTERNAL_IFRAME: {
++    m_pEncContext->bExternalIFramePending = true;
++    WelsLog (&m_pWelsTrace->m_sLogCtx, WELS_LOG_INFO,
++             "CWelsH264SVCEncoder::SetOption():ENCODER_OPTION_EXTERNAL_IFRAME, next IDR will use raw source as reference");
++  }
++  break;
++
+   default:
+     return cmInitParaError;
+   }

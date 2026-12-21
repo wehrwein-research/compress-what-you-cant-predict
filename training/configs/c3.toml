@@ -1,0 +1,46 @@
+# C3 per-clip video compression
+#
+# Set [data] dir to a test_within directory:
+#   data/timescale/<dataset>/test_within/
+#
+# Clip dimensions (T, H, W) are read from the data at runtime.
+# Sweep rd_weight in [0.0001, 0.02] for a full RD curve.
+
+[hp]
+logging_rate = 5
+img_logging_rate = 10
+num_clips = 50
+phase1_steps = 5000     # LR sweep: 5k @ lr=0.02 beats 10k @ lr=0.01 (see memory)
+phase2_steps = 2000
+rd_weight = 0.001
+grad_clip = 0.1
+dtype = 'check'         # auto fp16 on 2080ti, bf16 on ampere+
+
+[gop]
+gops = 16               # GoPs per clip, batched into one shared-network fit
+frames = 64             # frames per GoP (16x64 covers a ~1000-frame clip)
+
+[c3]
+num_grids = 7
+hidden_dims = [18, 18]
+num_residual = 2
+context_size = 3
+q_step = 0.3
+gain_exponent = 1.0
+
+[phase1]
+lr = 0.02               # LR sweep winner (was 0.01); ~2x below the divergence cliff
+temp_start = 0.3
+temp_end = 0.01
+
+[phase2]
+lr = 1e-4
+lr_decay = 0.8
+patience = 20
+min_lr = 1e-8
+
+[data]
+batch_size = 1
+# c3 reads this directly (ClipDataset). NOTE: --dataset does NOT work here — it
+# resolves to train_wds/, but c3 needs a test_within/ dir. Set it explicitly:
+dir = 'data/timescale/rane_52wks/test_within/'

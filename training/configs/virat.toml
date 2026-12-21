@@ -1,0 +1,81 @@
+# VIRAT Prior Trainer config
+# 329 videos, 3-level temporal bins: video (329) x mid (64) x bot (64)
+# bin_frames = [329 * 4096, 4096, 64, 1] = [1_347_584, 4096, 64, 1]
+
+[prior]
+embed_dim = 256
+bin_sizes = [329, 64, 64]
+bin_frames = [1_347_584, 4096, 64, 1]
+
+[vitae_tokenizer]
+img_chw = [3, 256, 256]
+patch_size = 16
+embed_dim = 512
+bottleneck_dim = 128
+
+[latent_sampler]
+num_patches = 256
+noise_dim = 256
+prior_dim = 256
+latent_dim = 128
+embed_dim = 512
+heads = 8
+query_dim = 64
+value_dim = 64
+ffn_dim = 1024
+num_layers = 4
+
+[vitae_decoder]
+num_layers = 6
+num_tokens = 256
+heads = 8
+embed_dim = 512
+query_dim = 64
+value_dim = 64
+ffn_dim = 1024
+latent_dim = 128
+
+[diffusion_decoder]
+steps = 10
+num_layers = 6
+heads = 8
+embed_dim = 512
+query_dim = 64
+value_dim = 64
+ffn_dim = 1024
+ratio = 0.8
+flow = true
+img_chw = [3, 256, 256]
+patch_size = 16
+
+[data]
+batch_size = 32
+
+[val_data]
+batch_size = 32
+
+[hp]
+epochs = 200
+cosine_epochs = 100
+logging_rate = 100
+img_logging_rate = 500
+lambda_p = 0.1
+lambda_m = 1.0
+drop_conditioning = 0.1
+
+[muon]
+lr = 0.0003
+momentum = 0.95
+
+[adam]
+lr = 0.0003
+
+[scheduler]
+start_factor = 0.01
+total_iters = 1000
+
+[cosine]
+eta_min = 1e-7
+
+[compile]
+fullgraph = false

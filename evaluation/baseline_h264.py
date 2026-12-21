@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Baseline H.264 evaluation — standard encode/decode, no generative model."""
+
+import shutil
+import argparse
+import tempfile
+from pathlib import Path
+
+import torch
+
+from common import (
+    CLUSTER_FFMPEG,
+    MetricAccumulator,
+    clip_metrics,
+    common_args,
+    compute_vmaf,
+    discover_clips,
+    load_clip,
+    make_config,
+    resolve_output,
+    sweep_grid,
+    write_results,
+)
+from genframe_codec import (
+    OpenH264Decoder,
+    OpenH264Encoder,
+    load_openh264,
+    rgb_to_i420,
+)
+
+
+def run(lib, orig_frames, fps, intra_period, mbs=128, qp=None, ffmpeg=None):
+    W, H = orig_frames.shape[2], orig_frames.shape[1]
+    n = len(orig_frames)
+    encoder = OpenH264Encoder(lib, W, H, fps=fps, intra_period=intra_period, qp=qp)
+
+    bs_chunks, total_bs = {}, 0
+    for idx in range(n):
+        bs, ftype, _ = encoder.encode_frame(rgb_to_i420(orig_frames[idx]), timestamp=int(idx * 1000 / fps))
+        bs_chunks[idx] = bs
+        total_bs += len(bs)
+    encoder.destroy()
+
+    decoder = OpenH264Decoder(lib)
+    acc = MetricAccumulator(mbs)
+    recon_list, orig_list = [], []
+    for idx in range(n):
+        recon, ok = decoder.decode_frame(bs_chunks[idx])
+        if ok:
+            acc.add(recon, orig_frames[idx])
+            recon_list.append(recon)
+            orig_list.append(orig_frames[idx])
+    decoder.destroy()
+
+    bpp = (total_bs * 8) / (n * W * H)
+    result = clip_metrics(bpp, acc.compute(), n, total_bytes=total_bs)
+    if ffmpeg and recon_list:
+        with tempfile.TemporaryDirectory(prefix='vmaf_') as tmpdir:
+            result['vmaf'] = round(compute_vmaf(ffmpeg, orig_list, recon_list, Path(tmpdir)), 4)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Baseline H.264 evaluation')
+    common_args(parser)
+    parser.add_argument('--ffmpeg', default=CLUSTER_FFMPEG, help='Path to FFmpeg for VMAF scoring')
+    args = parser.parse_args()
+
+    torch.manual_seed(42)
+    clips = discover_clips(args)
+    lib = load_openh264()
+    ffmpeg = shutil.which(args.ffmpeg)
+    op_points = sweep_grid(args)
+    points = {op: {} for op in op_points}
+
+    for vid_idx, (name, path) in enumerate(clips):
+        orig, fps = load_clip(args, path)
+        print(f'\n# Clip {vid_idx + 1}/{len(clips)}: {name}')
+
+        for ip, qp in op_points:
+            result = run(lib, orig, fps, ip, args.metric_batch_size, qp, ffmpeg=ffmpeg)
+            points[(ip, qp)][name] = result
+            qs = f' QP={qp}' if qp is not None else ''
+            vmaf_str = f'  VMAF={result["vmaf"]:.2f}' if 'vmaf' in result else ''
+            print(
+                f'  GOP={ip}{qs}: BPP={result["bpp"]:.4f}  PSNR={result["psnr"]:.2f}  SSIM={result["ssim"]:.4f}{vmaf_str}'
+            )
+
+    json_points = [{'config': make_config(ip, qp), 'clips': c} for (ip, qp), c in points.items()]
+    output = resolve_output(args, 'baseline_h264')
+    write_results(output, 'baseline_h264', Path(args.dataset).name, args.split, json_points, model_bytes=0)
+
+
+if __name__ == '__main__':
+    main()

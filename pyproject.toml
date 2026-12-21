@@ -1,0 +1,94 @@
+[project]
+name = "compress-what-you-cant-predict"
+version = "0.1.0"
+description = "Compressing long fixed-camera videos with a learned scene prior (WACV 2027)"
+readme = "README.md"
+requires-python = "==3.13.*"
+dependencies = [
+	"torch>=2.10",
+	"torchvision",
+	"torchmetrics",
+	"torch-fidelity",
+	"torchcodec",
+	"einops",
+	"lpips",
+	"numpy",
+	"wandb==0.19.9",
+	"tqdm",
+	"toml",
+	"matplotlib",
+	"ruff",
+	"opencv-python",
+	"webdataset",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+muon = { git = "https://github.com/KellerJordan/Muon" }
+
+[tool.ruff]
+# Exclude a variety of commonly ignored directories.
+exclude = [
+    ".bzr",
+    ".direnv",
+    ".eggs",
+    ".git",
+    ".git-rewrite",
+    ".hg",
+    ".ipynb_checkpoints",
+    ".mypy_cache",
+    ".nox",
+    ".pants.d",
+    ".pyenv",
+    ".pytest_cache",
+    ".pytype",
+    ".ruff_cache",
+    ".svn",
+    ".tox",
+    ".venv",
+    ".vscode",
+    "__pypackages__",
+    "_build",
+    "buck-out",
+    "build",
+    "dist",
+    "node_modules",
+    "site-packages",
+    "venv",
+]
+
+line-length = 120
+indent-width = 4
+
+[tool.ruff.lint]
+# Enable Pyflakes (`F`) and a subset of the pycodestyle (`E`)  codes by default.
+# Unlike Flake8, Ruff doesn't enable pycodestyle warnings (`W`) or
+# McCabe complexity (`C901`) by default.
+select = ["E4", "E7", "E9", "F"]
+ignore = []
+
+# Allow fix for all enabled rules (when `--fix`) is provided.
+fixable = ["ALL"]
+unfixable = []
+
+# Allow unused variables when underscore-prefixed.
+dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
+
+[tool.ruff.format]
+quote-style = "single"
+indent-style = "space"
+skip-magic-trailing-comma = false
+line-ending = "auto"
+docstring-code-format = false
+docstring-code-line-length = "dynamic"
+
+[tool.pyright]
+include = ["./", "datasets", "metrics", "inference", "distributed", "training", "./training/experiments"]
+venv = ".venv"
+venvPath = "./"
+reportFunctionMemberAccess = false
+reportIndexIssue = false
+
+

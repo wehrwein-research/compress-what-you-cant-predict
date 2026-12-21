@@ -1,0 +1,75 @@
+# Spherical Prior config — stage 2 of the sphere experiments.
+# Loads tokenizer + decoder + bottleneck weights from a pretrained sphere AE
+# checkpoint via [hp].artifact. The encoder is dropped; prior + sphere_prior
+# are randomly initialized and trained alongside the decoder.
+#
+# Architecture sections (vitae_tokenizer, vitae_decoder, sphere_bottleneck,
+# prior, sphere_prior) MUST match the AE checkpoint that artifact points to,
+# otherwise shape-matched state-dict loading silently skips tensors.
+
+[hp]
+artifact = 'reef_sphere_8wks_20260505T141532:latest'
+logging_rate = 10
+img_logging_rate = 250
+epochs = 200
+cosine_epochs = 100
+lambda_p = 0.1
+lambda_m = 1.0
+
+[muon]
+lr = 5e-4
+weight_decay = 0.01
+
+[adam]
+lr = 3e-4
+betas = [0.9, 0.99]
+weight_decay = 0.01
+
+[prior]
+embed_dim = 512
+
+[vitae_tokenizer]
+img_chw = [3, 256, 256]
+patch_size = 16
+embed_dim = 768
+bottleneck_dim = 128
+
+[sphere_bottleneck]
+num_tokens = 256
+latent_dim = 8
+sphere_dim = 5
+cond_dim = 512
+use_bn = false
+
+[vitae_decoder]
+num_layers = 6
+num_tokens = 256
+heads = 8
+embed_dim = 768
+query_dim = 64
+value_dim = 64
+ffn_dim = 1536
+latent_dim = 8
+mix = true
+
+[sphere_prior]
+embed_dim = 512      # must match [prior].embed_dim
+num_layers = 2
+heads = 8
+query_dim = 64
+value_dim = 64
+ffn_dim = 1024
+sphere_dim = 5       # must match [sphere_bottleneck].sphere_dim
+
+[scheduler]
+start_factor = 1e-2
+total_iters = 1000
+
+[cosine]
+eta_min = 1e-7
+
+[compile]
+fullgraph = true
+dynamic = false
+mode = 'reduce-overhead'
+disable = false

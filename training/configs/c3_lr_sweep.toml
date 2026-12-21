@@ -1,0 +1,35 @@
+# C3 phase-1 learning-rate sweep.
+#
+#   ./dispatch.sh --h100 -g 1 -c 8 c3_lr_sweep --config_file training/configs/c3_lr_sweep.toml
+#
+# ~10 LRs x 3 clips x 5000 steps ~= 37 h on one H100. To parallelize, copy this
+# file, split [sweep].lrs across the copies, and dispatch each separately.
+
+[sweep]
+lrs = [0.001, 0.002, 0.004, 0.006, 0.008, 0.01, 0.02, 0.04, 0.06, 0.1]
+clip_idxs = [0, 24, 49]   # first / middle / last clip, for scene variety
+gops = 16                 # GoPs per clip, batched into one fit (covers ~1000 frames)
+frames = 64               # frames per GoP
+steps = 5000
+log_every = 1000          # round-eval + progress print cadence within a trial
+
+[hp]
+rd_weight = 0.001
+grad_clip = 0.1
+dtype = 'check'           # bf16 on the H100
+
+[c3]
+num_grids = 7
+hidden_dims = [18, 18]
+num_residual = 2
+context_size = 3
+q_step = 0.3
+gain_exponent = 1.0
+
+[phase1]
+temp_start = 0.3
+temp_end = 0.01
+
+[data]
+batch_size = 1
+dir = 'data/timescale/madriver_52wks/test_within/'

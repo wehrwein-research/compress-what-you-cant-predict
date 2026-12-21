@@ -1,0 +1,82 @@
+diff --git a/src/utils/metrics.py b/src/utils/metrics.py
+index 111e3fa..dfc9c05 100644
+--- a/src/utils/metrics.py
++++ b/src/utils/metrics.py
+@@ -80,6 +80,10 @@ def calc_msssim(img1, img2, data_range=255):
+         filtered_im2 = ndimage.convolve(im2, downsample_filter, mode='reflect')
+         im1 = filtered_im1[::2, ::2]
+         im2 = filtered_im2[::2, ::2]
++    # Timescale: clamp at 0 (non-negative MS-SSIM) -- anti-correlated low-rate
++    # reconstructions of flat night / chroma planes give negative cs -> NaN
++    mssim = np.maximum(mssim, 0)
++    mcs = np.maximum(mcs, 0)
+     return (np.prod(mcs[0:level - 1]**weight[0:level - 1]) * (mssim[level - 1]**weight[level - 1]))
+ 
+ 
+diff --git a/test_video.py b/test_video.py
+index 9f8ce7b..b8efb0a 100644
+--- a/test_video.py
++++ b/test_video.py
+@@ -54,15 +54,22 @@ def get_distortion(args, x_hat, y, u, v, rgb):
+         curr_ssim = [ssim, ssim_y, ssim_u, ssim_v]
+     else:
+         assert args['src_type'] == 'png'
+-        rgb_rec = ycbcr2rgb(x_hat)
+-        rgb_rec = torch.clamp(rgb_rec * 255, 0, 255).squeeze(0).cpu().numpy()
+-        psnr = calc_psnr(rgb, rgb_rec)
++        # Timescale: YUV-weighted (6Y+U+V)/8 PSNR on BT.709 YCbCr, matching the
++        # DCVC-FM / VVC baselines. MS-SSIM is reported on RGB plus per channel.
++        x_hat = torch.clamp(x_hat.float(), 0., 1.)
++        yuv_rec = (x_hat * 255).squeeze(0).cpu().numpy()
++        yuv = (rgb2ycbcr(torch.from_numpy(rgb).float().unsqueeze(0) / 255) * 255).squeeze(0).numpy()
++        psnr_y, psnr_u, psnr_v = [calc_psnr(yuv[c], yuv_rec[c]) for c in range(3)]
++        psnr = (6 * psnr_y + psnr_u + psnr_v) / 8
+         if args['calc_ssim']:
++            rgb_rec = ycbcr2rgb(x_hat)
++            rgb_rec = torch.clamp(rgb_rec * 255, 0, 255).squeeze(0).cpu().numpy()
+             msssim = calc_msssim_rgb(rgb, rgb_rec)
++            msssim_y, msssim_u, msssim_v = [calc_msssim(yuv[c], yuv_rec[c]) for c in range(3)]
+         else:
+-            msssim = 0.
+-        curr_psnr = [psnr]
+-        curr_ssim = [msssim]
++            msssim, msssim_y, msssim_u, msssim_v = 0., 0., 0., 0.
++        curr_psnr = [psnr, psnr_y, psnr_u, psnr_v]
++        curr_ssim = [msssim, msssim_y, msssim_u, msssim_v]
+     return curr_psnr, curr_ssim
+ 
+ 
+@@ -203,15 +210,16 @@ def run_one_point_with_stream(p_net, i_net, args):
+ 
+     frame_idx = 0
+     while frame_idx < frame_num:
+-        is_intra = False
+-        if frame_idx == 0 or intra_period == 1:
+-            is_intra = True
+-        if intra_period > 1 and frame_idx != 1:
+-            assert intra_period % g_frame_delay == 0
+-            if frame_idx % intra_period == 1:
+-                is_intra = True
++        # Timescale: upstream puts I-frames where frame_idx % intra_period == 1, which
++        # the 8-frame chunks only hit once (frame 33); every later chunk starts at
++        # 2 mod 8, so no further I-frames or memory resets ever happen. Use I-frames
++        # at 0, intra_period, 2 * intra_period, ... and cap chunks at the next one.
++        is_intra = frame_idx == 0 or intra_period == 1 or \
++            (intra_period > 1 and frame_idx % intra_period == 0)
+ 
+         maximum_read = min(g_frame_delay, frame_num - frame_idx)
++        if intra_period > 1:
++            maximum_read = min(maximum_read, intra_period - frame_idx % intra_period)
+         if is_intra:
+             maximum_read = 1
+ 
+@@ -326,6 +334,9 @@ def run_one_point_with_stream(p_net, i_net, args):
+ 
+         is_intra = header['nal_type'] == NalType.NAL_I
+         maximum_read = min(g_frame_delay, frame_num - decoded_frame_number)
++        if args['intra_period'] > 1:  # Timescale: chunks capped at the next I-frame
++            maximum_read = min(maximum_read,
++                               args['intra_period'] - decoded_frame_number % args['intra_period'])
+         if is_intra:
+             maximum_read = 1
+         y, u, v, rgb = get_src_frame(args, src_reader, device, maximum_read, is_intra, np_only=True)

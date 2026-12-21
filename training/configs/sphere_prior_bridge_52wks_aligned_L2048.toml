@@ -1,0 +1,78 @@
+# Sphere prior over the frozen bridge_52wks_aligned L=2048 AE. Same recipe as
+# bridge52_sphereprior_L2048_20260824T232016 (unaligned bridge_52wks).
+# dispatch_pipeline.sh rewrites artifact to point at the AE run it launches.
+
+# 25 epochs, full anneal — same recipe as the rane latent-dim ablation.
+
+[hp]
+artifact = 'bridge52_aligned_sphereae_L2048:latest'
+logging_rate = 10
+img_logging_rate = 250
+epochs = 25
+cosine_epochs = 25
+lambda_p = 0.1
+lambda_m = 1.0
+
+[data]
+batch_size = 32
+
+[val_data]
+batch_size = 32
+
+[muon]
+lr = 5e-4
+weight_decay = 0.01
+
+[adam]
+lr = 3e-4
+betas = [0.9, 0.99]
+weight_decay = 0.01
+
+[prior]
+embed_dim = 512
+
+[vitae_tokenizer]
+img_chw = [3, 256, 256]
+patch_size = 16
+embed_dim = 768
+bottleneck_dim = 128
+
+[sphere_bottleneck]
+num_tokens = 256
+latent_dim = 8
+sphere_dim = 2048
+cond_dim = 512
+use_bn = false
+
+[vitae_decoder]
+num_layers = 6
+num_tokens = 256
+heads = 8
+embed_dim = 768
+query_dim = 64
+value_dim = 64
+ffn_dim = 1536
+latent_dim = 8
+mix = true
+
+[sphere_prior]
+embed_dim = 512      # must match [prior].embed_dim
+num_layers = 2
+heads = 8
+query_dim = 64
+value_dim = 64
+ffn_dim = 1024
+sphere_dim = 2048    # must match [sphere_bottleneck].sphere_dim
+
+[scheduler]
+start_factor = 1e-2
+total_iters = 1000
+
+[cosine]
+eta_min = 1e-7
+
+[compile]
+fullgraph = true
+dynamic = false
+mode = 'reduce-overhead'
+disable = false

@@ -1,0 +1,6 @@
+[submodule "vvenc"]
+	path = vvenc
+	url = https://github.com/wehrwein-research/vvenc.git
+[submodule "vvdec"]
+	path = vvdec
+	url = https://github.com/wehrwein-research/vvdec.git

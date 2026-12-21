@@ -1,0 +1,99 @@
+# Sphere AE, L=2048, on bridge_52wks_native (1280x720 frames). Same recipe as
+# sphere_bridge_52wks_aligned_L2048.toml except for the resolution.
+#
+# Token counts ([vitae_encoder].input_tokens, [sphere_bottleneck] / [vitae_decoder]
+# .num_tokens) are derived from img_chw and patch_size, so they are left out here.
+# patch_size must divide both 720 and 1280: 16, 20, 40 or 80.
+#   p40 -> 18x32 = 576 tokens (this config; MLPMixer stays ~21M params)
+#   p20 -> 36x64 = 2304 tokens, p16 -> 45x80 = 3600 tokens: set mix = false in
+#   [vitae_encoder] and [vitae_decoder], the token MLP grows with tokens^2 (~830M at p16)
+# A 40x40x3 patch is 4800 values, so bottleneck_dim goes up from 128.
+#
+# Frames are 14x the pixels of 256x256: batch_size is a starting guess for 1xH100.
+# To train below native, set img_chw lower (e.g. [3, 360, 640]); the loader resizes.
+
+[hp]
+logging_rate = 10
+img_logging_rate = 250
+epochs = 25
+cosine_epochs = 25
+lambda_p = 0.1
+lambda_m = 1.0
+w_l1_recon = 1.0
+w_perc_recon = 1.0
+w_l1_con = 1.0
+w_perc_con = 1.0
+w_lat_con = 1.0
+sigma_max_deg = 80.0
+
+[data]
+batch_size = 8
+
+[val_data]
+batch_size = 8
+
+[muon]
+lr = 5e-4
+weight_decay = 0.01
+
+[adam]
+lr = 3e-4
+betas = [0.9, 0.99]
+weight_decay = 0.01
+
+[prior]
+embed_dim = 512
+
+[vitae_tokenizer]
+img_chw = [3, 720, 1280]
+patch_size = 40
+embed_dim = 768
+bottleneck_dim = 512
+
+[vitae_encoder]
+num_layers = 6
+heads = 8
+embed_dim = 768
+query_dim = 64
+value_dim = 64
+ffn_dim = 1536
+latent_dim = 8
+mix = true
+
+[sphere_bottleneck]
+latent_dim = 8
+sphere_dim = 2048
+cond_dim = 512
+use_bn = false
+
+[vitae_decoder]
+num_layers = 6
+heads = 8
+embed_dim = 768
+query_dim = 64
+value_dim = 64
+ffn_dim = 1536
+latent_dim = 8
+mix = true
+
+[sphere_prior]
+embed_dim = 512      # must match [prior].embed_dim
+num_layers = 2
+heads = 8
+query_dim = 64
+value_dim = 64
+ffn_dim = 1024
+sphere_dim = 2048    # must match [sphere_bottleneck].sphere_dim
+
+[scheduler]
+start_factor = 1e-2
+total_iters = 1000
+
+[cosine]
+eta_min = 1e-7
+
+[compile]
+fullgraph = true
+dynamic = false
+mode = 'reduce-overhead'
+disable = false
